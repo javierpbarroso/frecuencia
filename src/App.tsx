@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, 
-  LineChart, Line, AreaChart, Area, PieChart, Pie, Cell
+  LineChart, Line, AreaChart, Area, PieChart, Pie, Cell, LabelList
 } from 'recharts';
 import { 
   LayoutDashboard, 
@@ -15,13 +15,15 @@ import {
   Users,
   Search,
   Bell,
-  User
+  User,
+  Download
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
 import * as XLSX from 'xlsx';
+import { toJpeg } from 'html-to-image';
 
 // --- Utility ---
 function cn(...inputs: ClassValue[]) {
@@ -418,6 +420,27 @@ const FrecuenciaInvalidaDia = ({ data, onDataUpdate }: { data: DataPunto[], onDa
   const totalInvalida = data.reduce((acc, curr) => acc + curr.valor, 0);
   const promedio = (totalInvalida / (data.length || 1)).toFixed(1);
   const maxVal = Math.max(...data.map(d => d.valor), 0);
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [showConfirm, setShowConfirm] = useState(false);
+
+  const exportAsJpeg = useCallback(() => {
+    if (chartRef.current === null) {
+      return;
+    }
+
+    toJpeg(chartRef.current, { backgroundColor: '#ffffff', quality: 0.95 })
+      .then((dataUrl) => {
+        const link = document.createElement('a');
+        link.download = `analisis-frecuencia-${new Date().toISOString().split('T')[0]}.jpg`;
+        link.href = dataUrl;
+        link.click();
+        setShowConfirm(false);
+      })
+      .catch((err) => {
+        console.error('Error al exportar imagen:', err);
+        setShowConfirm(false);
+      });
+  }, [chartRef]);
 
   return (
     <motion.div 
@@ -434,8 +457,17 @@ const FrecuenciaInvalidaDia = ({ data, onDataUpdate }: { data: DataPunto[], onDa
       <FileUpload onDataLoaded={onDataUpdate} />
       
       <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
-        <h2 className="text-lg font-semibold text-slate-900 mb-6">Análisis de Frecuencia Invalida por Día</h2>
-        <div className="h-[400px] w-full">
+        <div className="flex justify-between items-center mb-6">
+          <h2 className="text-lg font-semibold text-slate-900">Análisis de Frecuencia Invalida por Día</h2>
+          <button 
+            onClick={() => setShowConfirm(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-semibold hover:bg-indigo-100 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            Exportar JPG
+          </button>
+        </div>
+        <div ref={chartRef} className="h-[400px] w-full bg-white p-4">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
@@ -452,11 +484,50 @@ const FrecuenciaInvalidaDia = ({ data, onDataUpdate }: { data: DataPunto[], onDa
                 strokeWidth={3} 
                 dot={{ r: 6, fill: '#3b82f6', strokeWidth: 2, stroke: '#fff' }} 
                 activeDot={{ r: 8, strokeWidth: 2, stroke: '#fff' }} 
-              />
+              >
+                <LabelList dataKey="valor" position="top" offset={10} style={{ fill: '#3b82f6', fontSize: 12, fontWeight: 'bold' }} />
+              </Line>
             </LineChart>
           </ResponsiveContainer>
         </div>
       </div>
+
+      <AnimatePresence>
+        {showConfirm && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-slate-100"
+            >
+              <div className="flex items-center gap-3 mb-4 text-indigo-600">
+                <div className="p-2 bg-indigo-50 rounded-lg">
+                  <Download className="w-6 h-6" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">Confirmar Exportación</h3>
+              </div>
+              <p className="text-slate-600 text-sm mb-6">
+                ¿Estás seguro de que deseas exportar el gráfico de Análisis de Frecuencia Invalida por Día como una imagen JPG?
+              </p>
+              <div className="flex gap-3">
+                <button 
+                  onClick={() => setShowConfirm(false)}
+                  className="flex-1 px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-sm font-semibold hover:bg-slate-200 transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  onClick={exportAsJpeg}
+                  className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-semibold hover:bg-indigo-700 transition-colors shadow-lg shadow-indigo-200"
+                >
+                  Confirmar
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 };
@@ -464,6 +535,8 @@ const FrecuenciaInvalidaDia = ({ data, onDataUpdate }: { data: DataPunto[], onDa
 const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data: CoincidencePoint[]) => void }) => {
   const [fileFreq, setFileFreq] = useState<File | null>(null);
   const [fileTime, setFileTime] = useState<File | null>(null);
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -516,16 +589,23 @@ const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data:
         return null;
       };
 
+      const filterStart = startDate ? new Date(startDate) : null;
+      const filterEnd = endDate ? new Date(endDate) : null;
+      if (filterEnd) filterEnd.setHours(23, 59, 59, 999);
+
       // Parse Frequencies
       const invalidFreqs: InvalidFreqPoint[] = [];
       freqData.forEach((row, index) => {
         const keys = Object.keys(row);
         const dateKey = keys.find(k => /arrived\s*on/i.test(k)) || keys.find(k => /fecha|date/i.test(k));
-        const valueKey = keys.find(k => /frecuencia|valor/i.test(k));
         
         if (dateKey && row[dateKey]) {
           const timestamp = parseDate(row[dateKey]);
           if (timestamp) {
+            // Apply filter
+            if (filterStart && timestamp < filterStart) return;
+            if (filterEnd && timestamp > filterEnd) return;
+
             invalidFreqs.push({
               timestamp,
               value: 1 // Cada fila de 'Arrived On' cuenta como 1 evento de frecuencia inválida
@@ -535,7 +615,7 @@ const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data:
       });
 
       if (invalidFreqs.length === 0) {
-        throw new Error("No se pudieron encontrar fechas válidas en el archivo de Frecuencias. Verifica la columna 'Arrived On'.");
+        throw new Error("No se pudieron encontrar fechas válidas en el archivo de Frecuencias (dentro del rango seleccionado). Verifica la columna 'Arrived On'.");
       }
 
       // Parse Runtimes
@@ -550,6 +630,11 @@ const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data:
           const start = parseDate(row[startKey]);
           const end = parseDate(row[endKey]);
           if (row[sistemaKey] && start && end) {
+            // Apply filter
+            // Si el periodo de trabajo se solapa con el rango seleccionado, lo incluimos
+            if (filterStart && end < filterStart) return;
+            if (filterEnd && start > filterEnd) return;
+
             runtimes.push({
               sistema: row[sistemaKey].toString(),
               start,
@@ -560,7 +645,7 @@ const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data:
       });
 
       if (runtimes.length === 0) {
-        throw new Error("No se pudieron encontrar datos válidos en el archivo de Tiempos. Verifica las columnas 'Sistema', 'Comienzo' y 'Fin'.");
+        throw new Error("No se pudieron encontrar datos válidos en el archivo de Tiempos (dentro del rango seleccionado). Verifica las columnas 'Sistema', 'Comienzo' y 'Fin'.");
       }
 
       // Cross-reference
@@ -578,7 +663,7 @@ const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data:
       });
 
       if (coincidences.length === 0) {
-        setError("Análisis completado: No se encontraron coincidencias (frecuencias inválidas durante operación).");
+        setError("Análisis completado: No se encontraron coincidencias en el periodo seleccionado.");
       } else {
         onAnalysisComplete(coincidences);
       }
@@ -593,6 +678,27 @@ const FileUploadCombined = ({ onAnalysisComplete }: { onAnalysisComplete: (data:
   return (
     <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm space-y-6">
       <h3 className="text-lg font-semibold text-slate-900">Carga de Archivos para Análisis Cruzado</h3>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="space-y-2">
+          <label className="text-sm font-medium text-slate-700">Fecha Inicio (Opcional)</label>
+          <input 
+            type="date" 
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+        <div className="space-y-2">
+          <label className="text-sm font-medium text-slate-700">Fecha Fin (Opcional)</label>
+          <input 
+            type="date" 
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-2">
           <label className="text-sm font-medium text-slate-700">1. Frecuencias Inválidas (ArrivedOn)</label>
@@ -666,25 +772,29 @@ const FrecuenciaInvalidaGEE = ({ coincidences, onAnalysisComplete }: { coinciden
         <>
           <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
             <h2 className="text-lg font-semibold text-slate-900 mb-6">Distribución de Coincidencias por GEE</h2>
-            <div className="h-[300px] w-full">
+            <div className="h-[400px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
+                <PieChart>
+                  <Pie
+                    data={chartData}
+                    cx="50%"
+                    cy="50%"
+                    labelLine={true}
+                    label={({ name, value, percent }) => `${name}: ${value} (${(percent * 100).toFixed(0)}%)`}
+                    outerRadius={120}
+                    fill="#8884d8"
+                    dataKey="value"
+                    paddingAngle={5}
+                  >
+                    {chartData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={['#ef4444', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#06b6d4'][index % 7]} />
+                    ))}
+                  </Pie>
                   <Tooltip 
                     contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
                   />
-                  <Line 
-                    type="monotone" 
-                    dataKey="value" 
-                    name="Coincidencias" 
-                    stroke="#ef4444" 
-                    strokeWidth={3} 
-                    dot={{ r: 6, fill: '#ef4444', strokeWidth: 2, stroke: '#fff' }} 
-                    activeDot={{ r: 8, strokeWidth: 2, stroke: '#fff' }} 
-                  />
-                </LineChart>
+                  <Legend verticalAlign="bottom" height={36}/>
+                </PieChart>
               </ResponsiveContainer>
             </div>
           </div>
@@ -760,23 +870,28 @@ const TiempoTrabajadoGEE = ({ data, onDataUpdate }: { data: DataTiempoGEE[], onD
         <h2 className="text-lg font-semibold text-slate-900 mb-6">Tiempo Trabajado por GEE (Horas)</h2>
         <div className="h-[400px] w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-              <XAxis dataKey="gee" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} />
+            <PieChart>
+              <Pie
+                data={data}
+                cx="50%"
+                cy="50%"
+                labelLine={true}
+                label={({ gee, horas, percent }) => `${gee}: ${horas}h (${(percent * 100).toFixed(0)}%)`}
+                outerRadius={120}
+                fill="#10b981"
+                dataKey="horas"
+                nameKey="gee"
+                paddingAngle={5}
+              >
+                {data.map((entry, index) => (
+                  <Cell key={`cell-${index}`} fill={['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'][index % 7]} />
+                ))}
+              </Pie>
               <Tooltip 
                 contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }}
               />
-              <Line 
-                type="monotone" 
-                dataKey="horas" 
-                name="Horas Trabajadas" 
-                stroke="#10b981" 
-                strokeWidth={3} 
-                dot={{ r: 6, fill: '#10b981', strokeWidth: 2, stroke: '#fff' }} 
-                activeDot={{ r: 8, strokeWidth: 2, stroke: '#fff' }} 
-              />
-            </LineChart>
+              <Legend verticalAlign="bottom" height={36}/>
+            </PieChart>
           </ResponsiveContainer>
         </div>
       </div>
@@ -804,12 +919,9 @@ export default function App() {
         "fixed inset-y-0 left-0 z-50 w-72 bg-white border-r border-slate-200 transition-transform duration-300 lg:relative lg:translate-x-0",
         !isSidebarOpen && "-translate-x-full lg:hidden"
       )}>
-        <div className="p-6 flex items-center gap-3">
-          <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white">
-            <Activity className="w-6 h-6" />
-          </div>
-          <h1 className="font-bold text-xl tracking-tight leading-tight">
-            CRD <span className="text-indigo-600">Analysis</span>
+        <div className="p-6">
+          <h1 className="font-bold text-xl tracking-tight leading-tight text-slate-900">
+            Herramienta del <span className="text-indigo-600">CRD</span>
           </h1>
         </div>
 
@@ -842,8 +954,8 @@ export default function App() {
               <User className="w-5 h-5" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold truncate">Analista CRD</p>
-              <p className="text-xs text-slate-500 truncate">admin@crd.com</p>
+              <p className="text-sm font-semibold truncate">Analista ETECSA</p>
+              <p className="text-xs text-slate-500 truncate">analista@etecsa.cu</p>
             </div>
           </div>
         </div>
